@@ -372,6 +372,73 @@ apply_root_patches() {
     shopt -u nullglob
 }
 
+
+# 本地内核树修复（不属于任何 variant 补丁）：修 MTK gen4m RRM beacon report 死循环。
+# 现象：802.11k beacon report 请求进来后，rrmCollectBeaconReport() 的 do/while 在
+# “本轮没有消费任何 IE”时会永久循环，每轮都 kmalloc，最终每秒吃掉数 MB 内核内存。
+apply_tree_fixes() {
+    local rrm="$ROOT_DIR/drivers/misc/mediatek/connectivity/wlan/core/gen4m/mgmt/rrm.c"
+    [[ -f "$rrm" ]] || return 0
+    if grep -q "prev_ies_len" "$rrm"; then
+        log "Tree fix already applied: rrm beacon-report loop guard"
+        return 0
+    fi
+    log "Applying tree fix: rrm.c beacon-report loop guard"
+    python3 - "$rrm" <<'PYFIX'
+import sys, os
+
+p = sys.argv[1]
+data = open(p, 'rb').read()
+txt = data.decode('utf-8', 'surrogateescape')
+crlf = txt.count('\r\n') > 100
+norm = txt.replace('\r\n', '\n')
+
+if 'prev_ies_len' in norm:
+    print('[rrm-fix] already patched, skip')
+    sys.exit(0)
+
+old = (
+    "\tdo {\n"
+    "\t\tint ret;\n"
+    "\n"
+    "\t\tret = rrmAddBeaconRepElem(prAdapter, data, prBssDesc,\n"
+    "\t\t\treportEntry, &rep, &pos, &ies_len, idx++);\n"
+    "\t\tif (ret)\n"
+    "\t\t\tbreak;\n"
+    "\t} while (data->reportDetail != BEACON_REPORT_DETAIL_NONE &&\n"
+    "\t\t ies_len >= 2);\n"
+)
+new = (
+    "\tdo {\n"
+    "\t\tint ret;\n"
+    "\t\tuint32_t prev_ies_len = ies_len;\n"
+    "\n"
+    "\t\tret = rrmAddBeaconRepElem(prAdapter, data, prBssDesc,\n"
+    "\t\t\treportEntry, &rep, &pos, &ies_len, idx++);\n"
+    "\t\tif (ret)\n"
+    "\t\t\tbreak;\n"
+    "\t\t/* FIX: break when no IE was consumed this round (malformed IE\n"
+    "\t\t * length, or the element already hit its 255-byte limit).\n"
+    "\t\t * Otherwise ies_len never shrinks, the loop below never ends and\n"
+    "\t\t * the driver livelocks in kmalloc churn (MTK gen4m, 802.11k RRM).\n"
+    "\t\t */\n"
+    "\t\tif (ies_len >= prev_ies_len)\n"
+    "\t\t\tbreak;\n"
+    "\t} while (data->reportDetail != BEACON_REPORT_DETAIL_NONE &&\n"
+    "\t\t ies_len >= 2);\n"
+)
+
+if norm.count(old) != 1:
+    sys.stderr.write('[rrm-fix] anchor not found (count=%d)\n' % norm.count(old))
+    sys.exit(1)
+
+norm = norm.replace(old, new, 1)
+out = norm.replace('\n', '\r\n') if crlf else norm
+open(p, 'wb').write(out.encode('utf-8', 'surrogateescape'))
+print('[rrm-fix] patched %s (crlf=%s)' % (p, crlf))
+PYFIX
+}
+
 # Version Name / Codename (Rocks theme: Granite, Obsidian, Onyx)
 #
 # One resolver maps the selected variant (or branch/tag name) to an edition,
@@ -445,6 +512,7 @@ case "$ACTION" in
     *)
         apply_variant_patches
         apply_root_patches
+        apply_tree_fixes
         ;;
 esac
 : "${APPLIED_PATCHES:=none}"
