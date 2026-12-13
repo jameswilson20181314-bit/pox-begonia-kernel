@@ -625,9 +625,10 @@ prepare_config() {
         --disable KTRACE
 
     # --- [diag] slab/page owner 诊断：只编译进内核，运行时由 cmdline 决定是否开启 ---
+    # PAGE_OWNER 已撤：它 select STACKDEPOT，而本树的 lib/stackdepot.c 缺声明
+    # （max_found / max_found_lock）导致编译失败，故只开 SLUB_DEBUG。
     ./scripts/config --file "$OUT_DIR/.config" \
-        --enable SLUB_DEBUG \
-        --enable PAGE_OWNER
+        --enable SLUB_DEBUG
 
     # Apply the branded LOCALVERSION (4.14.357-Pox-<variant>)
     log "Setting CONFIG_LOCALVERSION=\"$CUSTOM_LOCALVERSION\" in .config"
