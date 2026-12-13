@@ -14,6 +14,24 @@ OUT_DIR="${OUT_DIR:-$BUILD_DIR/out}"
 KERDEVDEP="${KERDEVDEP:-$ROOT_DIR/kerdevdep}"
 PATCH_DIR="${PATCH_DIR:-$ROOT_DIR/patches}"
 
+# --- [diag] 失败时把错误摘成 GitHub Actions 注解：便于远程定位，不影响正常构建 ---
+POX_DIAG_LOG="${POX_DIAG_LOG:-${TMPDIR:-/tmp}/pox_build.log}"
+if [[ -z "${POX_DIAG_TEE:-}" ]]; then
+    export POX_DIAG_TEE=1
+    exec > >(tee "$POX_DIAG_LOG") 2>&1
+fi
+pox_diag_report() {
+    local rc=$?
+    if [[ $rc -ne 0 && -f "$POX_DIAG_LOG" ]]; then
+        echo "::error::build.sh aborted, exit code $rc"
+        grep -a -m 8 -E "error:|undefined reference|No rule to make target|No space left on device|fatal error|Segmentation fault" "$POX_DIAG_LOG" 2>/dev/null | head -8 | while IFS= read -r line; do
+            echo "::error::${line}"
+        done
+        echo "::error::tail-lines: $(tail -3 "$POX_DIAG_LOG" | tr '\n' ' ' | cut -c1-320)"
+    fi
+}
+trap pox_diag_report EXIT
+
 # Media overlays are independent patch sets and may be requested together
 # (`VARIANT=ksu,miui,c2`). They are applied in this fixed order and reverted in
 # the reverse order, independent of the order the user listed them in.
@@ -605,11 +623,6 @@ prepare_config() {
         --disable SCHED_DEBUG \
         --disable TOUCHSCREEN_NVT_DEBUG_FS \
         --disable KTRACE
-
-    # --- [diag] slab/page owner 诊断：只编译进内核，运行时由 cmdline 决定是否开启 ---
-    ./scripts/config --file "$OUT_DIR/.config" \
-        --enable SLUB_DEBUG \
-        --enable PAGE_OWNER
 
     # Apply the branded LOCALVERSION (4.14.357-Pox-<variant>)
     log "Setting CONFIG_LOCALVERSION=\"$CUSTOM_LOCALVERSION\" in .config"
