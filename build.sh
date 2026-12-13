@@ -606,6 +606,11 @@ prepare_config() {
         --disable TOUCHSCREEN_NVT_DEBUG_FS \
         --disable KTRACE
 
+    # --- [diag] slab/page owner 诊断：只编译进内核，运行时由 cmdline 决定是否开启 ---
+    ./scripts/config --file "$OUT_DIR/.config" \
+        --enable SLUB_DEBUG \
+        --enable PAGE_OWNER
+
     # Apply the branded LOCALVERSION (4.14.357-Pox-<variant>)
     log "Setting CONFIG_LOCALVERSION=\"$CUSTOM_LOCALVERSION\" in .config"
     ./scripts/config --file "$OUT_DIR/.config" --set-str LOCALVERSION "$CUSTOM_LOCALVERSION"
